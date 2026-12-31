@@ -1,6 +1,8 @@
 {
-  "icon": "yudu-icon.png",
-  "background": "yudu-android-bg.png",
-  "foreground": "yudu-android-fg.png",
-  "monochrome": "yudu-monochrome.png"
+  "default": "yudu-icon.png",
+  "bg_color": "#F2EFE6",
+  "android_bg": "yudu-android-bg.png",
+  "android_fg": "yudu-android-fg.png",
+  "android_fg_scale": 100,
+  "android_monochrome": "yudu-monochrome.png"
 }

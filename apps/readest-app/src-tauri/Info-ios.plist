@@ -22,6 +22,10 @@
     </array>
     <key>NSPhotoLibraryAddUsageDescription</key>
     <string>羽读需要相册写入权限以保存书籍中的图片。</string>
+    <key>NSFaceIDUsageDescription</key>
+    <string>羽读使用面容 ID 解锁应用。</string>
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
     <key>CFBundleURLTypes</key>
     <array>
       <dict>
