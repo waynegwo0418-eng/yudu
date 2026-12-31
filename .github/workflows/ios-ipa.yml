@@ -1,0 +1,154 @@
+name: Build YuDu iOS IPA (Unsigned)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Setup Rust stable (iOS arm64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: yudu-ios-arm64-cargo
+
+      - name: Ensure xcodegen is installed
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Copy pdfjs-dist vendors
+        run: pnpm --filter @yudu/yudu-app setup-vendors
+
+      - name: Prepare environment
+        run: |
+          {
+            echo "NEXT_PUBLIC_APP_PLATFORM=tauri"
+            echo "NEXT_PUBLIC_SELF_HOSTED=true"
+            echo "NEXT_PUBLIC_DISABLE_UPDATER=true"
+          } > .env.local
+          cp .env.local apps/readest-app/.env.local
+
+      - name: Sync YuDu version from git tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          node -e "const fs = require('fs'); const p = 'apps/readest-app/package.json'; const pkg = JSON.parse(fs.readFileSync(p, 'utf8')); pkg.version = process.argv[1]; fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');" "$VER"
+
+      - name: Build frontend static bundle
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: pnpm --filter @yudu/yudu-app build
+
+      - name: Initialize Apple project & build unsigned arm64 IPA
+        working-directory: apps/readest-app
+        run: |
+          set -euo pipefail
+          rm -rf src-tauri/gen/apple
+          pnpm tauri ios init --config '{"productName":"YuDu"}'
+          git checkout -- src-tauri/gen/apple/project.yml src-tauri/gen/apple/Readest_iOS/Info.plist src-tauri/gen/apple/Readest_iOS/Readest_iOS.entitlements
+          pnpm tauri icon ../../data/icons/yudu-manifest.json
+
+          if [[ "${GITHUB_REF_NAME:-}" == v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VER" src-tauri/gen/apple/Readest_iOS/Info.plist
+            sed -i '' "s/MARKETING_VERSION: \".*\"/MARKETING_VERSION: \"$VER\"/" src-tauri/gen/apple/project.yml
+          fi
+
+          pushd src-tauri/gen/apple
+          xcodegen generate
+          popd
+
+          xcodebuild \
+            -project src-tauri/gen/apple/YuDu.xcodeproj \
+            -scheme YuDu_iOS \
+            -configuration release \
+            -sdk iphoneos \
+            -arch arm64 \
+            SYMROOT="$PWD/src-tauri/gen/apple/build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+          APP_PATH="$PWD/src-tauri/gen/apple/build/release-iphoneos/YuDu.app"
+          if [ ! -d "$APP_PATH" ]; then
+            APP_PATH=$(find "$PWD/src-tauri/gen/apple/build" -maxdepth 3 -name "YuDu.app" -type d | head -n 1)
+          fi
+          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+            echo "No YuDu.app produced!"
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" dist/ios
+          cp -R "$APP_PATH" "$RUNNER_TEMP/ipa/Payload/"
+          if [[ "${GITHUB_REF_NAME:-}" == v* ]]; then
+            OUT_IPA="$PWD/dist/ios/YuDu-${GITHUB_REF_NAME}-ios-arm64.ipa"
+          else
+            OUT_IPA="$PWD/dist/ios/YuDu-ios-arm64.ipa"
+          fi
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$OUT_IPA" Payload)
+          ls -lh "$OUT_IPA"
+
+      - name: Upload YuDu iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: YuDu-ios-arm64-unsigned
+          path: apps/readest-app/dist/ios/*.ipa
+          if-no-files-found: error
+
+      - name: Attach iOS IPA to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "羽读 YuDu $TAG" --generate-notes || sleep 3
+          fi
+          for i in 1 2 3; do
+            if gh release upload "$TAG" apps/readest-app/dist/ios/*.ipa --clobber; then
+              break
+            fi
+            if [ "$i" -eq 3 ]; then
+              exit 1
+            fi
+            sleep 5
+          done

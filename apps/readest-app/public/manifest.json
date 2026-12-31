@@ -1,0 +1,26 @@
+{
+  "name": "羽读",
+  "short_name": "羽读",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F0ECE1",
+  "description": "羽读（YuDu）：纯净本地优先跨端电子书阅读器，支持意群阶梯排版、在线字体商店与 WebDAV/S3 同步。",
+  "icons": [
+    {
+      "src": "/icon.png",
+      "type": "image/png",
+      "sizes": "192x192"
+    },
+    {
+      "src": "/icon.png",
+      "type": "image/png",
+      "sizes": "256x256"
+    },
+    {
+      "src": "/icon.png",
+      "type": "image/png",
+      "sizes": "512x512"
+    }
+  ],
+  "splash_pages": null
+}
